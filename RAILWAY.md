@@ -13,7 +13,7 @@ NOTE: the live login is **Clerk** (see `app.ts`, `lib/auth-compat.ts`), not Repl
 The Replit-managed Clerk tenant cannot be reused: create your own Clerk application.
 
 ## Services (same repo, same Dockerfile)
-1. **web**: `SERVICE_ROLE=api`, public domain, health check `/api/healthz`.
+1. **web**: `SERVICE_ROLE=api`, public domain, health check `/api/healthz` (set on the web service in the Railway dashboard only; the worker has no HTTP health route).
 2. **worker**: `SERVICE_ROLE=worker`, no public domain. Give it >= 2 GB RAM (sharp, ffmpeg, Remotion).
 3. **Postgres** plugin with pgvector, then once: `CREATE EXTENSION IF NOT EXISTS vector;` and
    `pnpm --filter @workspace/db run push-force` (run from a one-off shell with `DATABASE_URL` set).
