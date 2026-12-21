@@ -8,6 +8,7 @@
 // keeps only boot hooks that affect serving (cache warmups, content
 // integrity ensures) so an Apify spike or a yt-dlp storm in the worker
 // can never stall API request handlers.
+import "./lib/objectStorage"; // sets bucket env defaults from GCS_BUCKET_NAME before other modules read them
 import { bootstrapRuntime } from "./lib/runtime-bootstrap";
 
 bootstrapRuntime("api");

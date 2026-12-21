@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import express, { type Express } from "express";
 import cors from "cors";
 import pinoHttp from "pino-http";
@@ -20,7 +22,8 @@ const app: Express = express();
 // the artifact's port (i.e. not via the proxy) cannot spoof their IP via
 // a forged x-forwarded-for header. This is what the per-IP rate limiter
 // on /api/room30/contact relies on.
-app.set("trust proxy", "loopback");
+// On Railway/other PaaS set TRUST_PROXY=1 so client IPs come from X-Forwarded-For.
+app.set("trust proxy", process.env.TRUST_PROXY ?? "loopback");
 
 app.use(
   pinoHttp({
@@ -153,6 +156,23 @@ app.get(["/login", "/api/login"], (_req, res) =>
 app.get(["/sign-in", "/signin", "/api/sign-in", "/api/signin"], (_req, res) =>
   res.redirect(302, "/members/sign-in"),
 );
+
+// Production single-origin hosting (Railway etc.): serve the built members
+// portal at /members/ from this server. On Replit the artifact router does
+// this, so it only activates when the build output exists.
+{
+  const portalDist = [
+    process.env.PORTAL_DIST_DIR,
+    path.resolve(process.cwd(), "artifacts/room30-portal/dist/public"),
+    path.resolve(process.cwd(), "../room30-portal/dist/public"),
+  ].find((d): d is string => !!d && fs.existsSync(path.join(d, "index.html")));
+  if (portalDist) {
+    app.use("/members", express.static(portalDist, { index: false, maxAge: "1h" }));
+    app.get(/^\/members(\/.*)?$/, (_req, res) => {
+      res.sendFile(path.join(portalDist, "index.html"));
+    });
+  }
+}
 
 app.use("/api", router);
 

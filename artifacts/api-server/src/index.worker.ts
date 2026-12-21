@@ -31,6 +31,7 @@
 // service paths in artifact.toml.
 
 import http from "node:http";
+import "./lib/objectStorage"; // sets bucket env defaults from GCS_BUCKET_NAME before other modules read them
 import { bootstrapRuntime } from "./lib/runtime-bootstrap";
 
 bootstrapRuntime("worker");

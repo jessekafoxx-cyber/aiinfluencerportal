@@ -9,25 +9,58 @@ import {
   setObjectAclPolicy,
 } from "./objectAcl";
 
+// ---------------------------------------------------------------------------
+// Storage credentials.
+//
+// Replit: the local sidecar (127.0.0.1:1106) supplies credentials. Used only
+// when no GCS_* credentials are configured.
+// Anywhere else (Railway, etc.): plain Google Cloud Storage with a service
+// account, configured through env vars:
+//   GCS_BUCKET_NAME     bucket name
+//   GCS_PROJECT_ID      Google Cloud project id
+//   GCS_CLIENT_EMAIL    service account email
+//   GCS_PRIVATE_KEY     service account private key (\n escapes are fine)
+// ---------------------------------------------------------------------------
 const REPLIT_SIDECAR_ENDPOINT = "http://127.0.0.1:1106";
 
-export const objectStorageClient = new Storage({
-  credentials: {
-    audience: "replit",
-    subject_token_type: "access_token",
-    token_url: `${REPLIT_SIDECAR_ENDPOINT}/token`,
-    type: "external_account",
-    credential_source: {
-      url: `${REPLIT_SIDECAR_ENDPOINT}/credential`,
-      format: {
-        type: "json",
-        subject_token_field_name: "access_token",
+const GCS_BUCKET_NAME = process.env.GCS_BUCKET_NAME?.trim() || "";
+const GCS_CLIENT_EMAIL = process.env.GCS_CLIENT_EMAIL?.trim() || "";
+const GCS_PRIVATE_KEY = (process.env.GCS_PRIVATE_KEY || "").replace(/\\n/g, "\n");
+const USE_PLAIN_GCS = Boolean(GCS_CLIENT_EMAIL && GCS_PRIVATE_KEY);
+
+// Default the path env vars the rest of the app reads from the bucket name, so
+// a Railway deploy only needs GCS_BUCKET_NAME. Explicit values always win.
+if (GCS_BUCKET_NAME) {
+  process.env.DEFAULT_OBJECT_STORAGE_BUCKET_ID ||= GCS_BUCKET_NAME;
+  process.env.PRIVATE_OBJECT_DIR ||= `/${GCS_BUCKET_NAME}/.private`;
+  process.env.PUBLIC_OBJECT_SEARCH_PATHS ||= `/${GCS_BUCKET_NAME}/public`;
+}
+
+export const objectStorageClient = USE_PLAIN_GCS
+  ? new Storage({
+      projectId: process.env.GCS_PROJECT_ID,
+      credentials: {
+        client_email: GCS_CLIENT_EMAIL,
+        private_key: GCS_PRIVATE_KEY,
       },
-    },
-    universe_domain: "googleapis.com",
-  },
-  projectId: "",
-});
+    })
+  : new Storage({
+      credentials: {
+        audience: "replit",
+        subject_token_type: "access_token",
+        token_url: `${REPLIT_SIDECAR_ENDPOINT}/token`,
+        type: "external_account",
+        credential_source: {
+          url: `${REPLIT_SIDECAR_ENDPOINT}/credential`,
+          format: {
+            type: "json",
+            subject_token_field_name: "access_token",
+          },
+        },
+        universe_domain: "googleapis.com",
+      },
+      projectId: "",
+    });
 
 export class ObjectNotFoundError extends Error {
   constructor() {
@@ -284,6 +317,22 @@ async function signObjectURL({
   method: "GET" | "PUT" | "DELETE" | "HEAD";
   ttlSec: number;
 }): Promise<string> {
+  if (USE_PLAIN_GCS) {
+    // Direct V4 signing with the service account key. HEAD requests are
+    // signed as GET (GCS V4 signatures are method-specific).
+    const action =
+      method === "PUT" ? "write" : method === "DELETE" ? "delete" : "read";
+    const [url] = await objectStorageClient
+      .bucket(bucketName)
+      .file(objectName)
+      .getSignedUrl({
+        version: "v4",
+        action,
+        expires: Date.now() + ttlSec * 1000,
+      });
+    return url;
+  }
+
   const request = {
     bucket_name: bucketName,
     object_name: objectName,
@@ -304,7 +353,7 @@ async function signObjectURL({
   if (!response.ok) {
     throw new Error(
       `Failed to sign object URL, errorcode: ${response.status}, ` +
-        `make sure you're running on Replit`
+        `set GCS_CLIENT_EMAIL/GCS_PRIVATE_KEY/GCS_BUCKET_NAME when not running on Replit`
     );
   }
 
